@@ -26,6 +26,11 @@ class Store:
                     for name, rows in SEED_ROWS.items()
                 ],
             )
+            # 指标取样凭据是只追加的不可变快照，单独建表，避免随业务记录被覆盖。
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS sampling_credentials "
+                "(code TEXT PRIMARY KEY, payload TEXT NOT NULL, created_at TEXT NOT NULL)"
+            )
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=10)
@@ -89,6 +94,45 @@ class Store:
         ]:
             cards.append({"label": label, "value": sum(row[field] for row in modules)})
         return {"cards": cards, "modules": modules}
+
+    # ---- 指标取样凭据：只追加、不可变，重复打开旧报告读到的永远是同一份快照 ----
+
+    def save_credential(self, code: str, payload: dict, created_at: str) -> None:
+        with closing(self.connect()) as db, db:
+            db.execute(
+                "INSERT OR IGNORE INTO sampling_credentials VALUES (?,?,?)",
+                (code, json.dumps(payload, ensure_ascii=False), created_at),
+            )
+
+    def list_credentials(self) -> list[dict]:
+        with closing(self.connect()) as db:
+            rows = db.execute(
+                "SELECT code, payload, created_at FROM sampling_credentials ORDER BY created_at, code"
+            ).fetchall()
+        result = []
+        for code, encoded, created_at in rows:
+            payload = json.loads(encoded)
+            payload.setdefault("凭据编号", code)
+            payload.setdefault("签发时间", created_at)
+            result.append(payload)
+        return result
+
+    def get_credential(self, code: str) -> dict | None:
+        with closing(self.connect()) as db:
+            row = db.execute(
+                "SELECT code, payload, created_at FROM sampling_credentials WHERE code=?",
+                (code,),
+            ).fetchone()
+        if row is None:
+            return None
+        payload = json.loads(row[1])
+        payload["凭据编号"] = row[0]
+        payload["签发时间"] = row[2]
+        return payload
+
+    def credential_count(self) -> int:
+        with closing(self.connect()) as db:
+            return db.execute("SELECT COUNT(*) FROM sampling_credentials").fetchone()[0]
 
 
 store = Store()

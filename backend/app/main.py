@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.routers import ROUTERS
+from app.services.sampling import ensure_seed_credential
 from app.store import store
 
 app = FastAPI(title="案例归因台", version="1.0.0")
@@ -21,6 +22,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.on_event("startup")
+def bootstrap_seed_credential() -> None:
+    """首次启动按种子数据签发旧报告凭据，保证「物流误分笔数=7」可直接回查。"""
+    ensure_seed_credential()
 
 @app.get("/api/health")
 def health() -> dict[str, object]:
